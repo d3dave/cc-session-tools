@@ -7,7 +7,7 @@ Scripts for managing [Claude Code](https://claude.ai/code) session files. Useful
 - **`migrate-cc-project`** — Migrate all sessions from an old project path to CWD after a repo rename/move. Rewrites `cwd` paths in JSONL/JSON files. Prompts to delete the old directory afterward.
 - **`archive-cc-session`** — Zip a session (by UUID) for backup or transfer. Searches all project directories; errors on ambiguous matches.
 - **`restore-cc-session`** — Extract an archived session zip into the current project directory. Auto-detects the original path from session data and rewrites it to match CWD.
-- **`cc-tunnel`** — Bridge Claude Code peer-messaging sockets between the local host and a remote host over SSH, so `ListAgents` / `SendMessage` reach sessions on both machines. Runs in the foreground; tears everything down on exit.
+- **`cc-tunnel`** — Bridge Claude Code peer-messaging sockets between the local host and a remote host over [Eternal Terminal](https://eternalterminal.dev), so `ListAgents` / `SendMessage` reach sessions on both machines. Runs in the foreground; tears everything down on exit. Needs `et` locally, `etserver` on the remote, and non-interactive `ssh` to it.
 
 ## Usage
 
@@ -34,4 +34,4 @@ When a repo moves, sessions become unresumable because the paths no longer match
 
 ## How Claude Code peer messaging works
 
-Each running session registers itself in `~/.claude/sessions/<pid>.json` (pid, session ID, name, status, and `messagingSocketPath`) alongside a `<pid>.<hash>.key` holding its peer token, and listens on a Unix socket at `/tmp/cc-socks/<pid>.sock`. `ListAgents` / `SendMessage` only see sessions registered on the same machine. `cc-tunnel` extends that across hosts: it SSH-forwards each side's sockets to the other (`-L` for remote sessions, `-R` for local ones) and copies the registry entries both ways, so each session resolves the other host's names. Sessions whose pid exists on both hosts are skipped to avoid clobbering a native entry.
+Each running session registers itself in `~/.claude/sessions/<pid>.json` (pid, session ID, name, status, and `messagingSocketPath`) alongside a `<pid>.<hash>.key` holding its peer token, and listens on a Unix socket at `/tmp/cc-socks/<pid>.sock`. `ListAgents` / `SendMessage` only see sessions registered on the same machine. `cc-tunnel` extends that across hosts: it forwards each side's sockets to the other with `et` (`--tunnel` for remote sessions, `--reversetunnel` for local ones) and copies the registry entries both ways over `scp`, so each session resolves the other host's names. Sessions whose pid exists on both hosts are skipped to avoid clobbering a native entry.
