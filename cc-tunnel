@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Bridge Claude Code peer sockets and registry entries with a remote host
-over SSH, both ways. Foreground; cleans up on exit.
+over Eternal Terminal, both ways. Foreground; cleans up on exit.
 
 Usage: cc-tunnel <remote-host>
 """
@@ -11,8 +11,9 @@ from pathlib import Path
 SESSIONS = Path.home() / ".claude" / "sessions"
 RSESSIONS = ".claude/sessions"   # relative to the remote $HOME
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none"]
-FWD_OPTS = ["-o", "ExitOnForwardFailure=yes", "-o", "StreamLocalBindUnlink=yes",
-            "-o", "ServerAliveInterval=30"]
+# ponytail: et only for the long-lived forward; one-shot cmds/scp stay on ssh
+# (et bootstraps over ssh anyway).
+ET = ["et", "--no-persist", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes"]
 
 
 def parse_sessions(lines):
@@ -53,11 +54,14 @@ def main():
     remote_only = {pid: sock for pid, sock in remote.items() if pid not in local}
     local_only = {pid: sock for pid, sock in local.items() if pid not in remote}
 
+    # et takes each tunnel flag once, comma-separated.
     forwards = []
-    for sock in remote_only.values():   # -L: remote session's socket, here
-        forwards += ["-L", f"{sock}:{sock}"]
-    for sock in local_only.values():    # -R: local session's socket, on remote
-        forwards += ["-R", f"{sock}:{sock}"]
+    if remote_only:   # remote session's socket, here
+        forwards += ["--tunnel",
+                     ",".join(f"{sock}:{sock}" for sock in remote_only.values())]
+    if local_only:    # local session's socket, on remote
+        forwards += ["--reversetunnel",
+                     ",".join(f"{sock}:{sock}" for sock in local_only.values())]
     if not forwards:
         sys.exit(f"cc-tunnel: nothing to bridge with {host}")
 
@@ -71,7 +75,7 @@ def main():
                 f.unlink(missing_ok=True)
             Path(sock).unlink(missing_ok=True)
         if local_only:
-            # sshd leaves -R listener files behind; remove them too.
+            # et leaves reverse-tunnel listener files behind; remove them too.
             targets = [f"{pid}.*" for pid in local_only]
             targets += [shlex.quote(sock) for sock in local_only.values()]
             rm = "cd {} && rm -f {}".format(RSESSIONS, " ".join(targets))
@@ -90,11 +94,18 @@ def main():
             subprocess.run(["scp", "-pq", "-o", "BatchMode=yes",
                             f"{host}:{RSESSIONS}/{pid}.*", f"{SESSIONS}/"], check=True)
 
-        print(f"cc-tunnel: bridging {len(forwards) // 2} session(s) with {host}; "
-              "Ctrl-C to stop")
-        proc = subprocess.Popen(SSH + FWD_OPTS + ["-N", *forwards, host])
+        # et has no StreamLocalBindUnlink: clear stale sockets ourselves.
+        for sock in remote_only.values():
+            Path(sock).unlink(missing_ok=True)
+        if local_only:
+            subprocess.run(SSH + [host, shlex.join(["rm", "-f", *local_only.values()])],
+                           capture_output=True)
+
+        print(f"cc-tunnel: bridging {len(remote_only) + len(local_only)} session(s) "
+              f"with {host}; Ctrl-C to stop")
+        proc = subprocess.Popen(ET + ["-N", *forwards, host])
         if proc.wait() != 0:
-            sys.exit(f"cc-tunnel: ssh exited with status {proc.returncode}")
+            sys.exit(f"cc-tunnel: et exited with status {proc.returncode}")
     except KeyboardInterrupt:
         pass
     except subprocess.CalledProcessError as err:
