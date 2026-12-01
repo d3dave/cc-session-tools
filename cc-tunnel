@@ -94,12 +94,18 @@ def main():
             subprocess.run(["scp", "-pq", "-o", "BatchMode=yes",
                             f"{host}:{RSESSIONS}/{pid}.*", f"{SESSIONS}/"], check=True)
 
-        # et has no StreamLocalBindUnlink: clear stale sockets ourselves.
+        # et has no StreamLocalBindUnlink and will not create a socket's
+        # directory (/tmp is wiped on reboot): prepare both ends ourselves.
         for sock in remote_only.values():
+            Path(sock).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             Path(sock).unlink(missing_ok=True)
         if local_only:
-            subprocess.run(SSH + [host, shlex.join(["rm", "-f", *local_only.values()])],
-                           capture_output=True)
+            socks = list(local_only.values())
+            socket_dirs = sorted({str(Path(sock).parent) for sock in socks})
+            prepare = "{} && {}".format(
+                shlex.join(["mkdir", "-p", "-m", "700", *socket_dirs]),
+                shlex.join(["rm", "-f", *socks]))
+            subprocess.run(SSH + [host, prepare], capture_output=True)
 
         print(f"cc-tunnel: bridging {len(remote_only) + len(local_only)} session(s) "
               f"with {host}; Ctrl-C to stop")
